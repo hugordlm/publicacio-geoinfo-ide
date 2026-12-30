@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sintra: cubiertas del suelo el 2018 y el 2025</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;color:#222}
+  header,footer{padding:12px 20px}
+  h1{font-size:1.3rem;margin:0 0 4px}
+  main{display:flex;flex-wrap:wrap;gap:16px;padding:0 20px}
+  #zona{position:relative;flex:2 1 480px;height:600px}
+  #mapa{position:absolute;inset:0}
+  #deslizador{position:absolute;z-index:1000;left:0;width:100%;bottom:28px;margin:0}
+  #linea{position:absolute;z-index:999;top:0;bottom:0;width:3px;background:#111;margin-left:-1px;pointer-events:none}
+  .anio{position:absolute;z-index:1000;top:10px;background:#fff;padding:4px 10px;font-weight:700;border-radius:4px}
+  aside{flex:1 1 340px;min-width:300px}
+  .grafico{position:relative;height:290px}
+  .leyenda span{display:inline-block;margin:0 12px 4px 0;font-size:.85rem}
+  .leyenda i{display:inline-block;width:12px;height:12px;margin-right:4px}
+  #error{color:#a00;font-weight:600}
+  dt{font-weight:700}dd{margin:0 0 6px}
+</style>
+</head>
+<body>
+<header>
+  <select id="idioma" aria-label="Idioma / Language" style="float:right">
+    <option value="es">Español</option><option value="ca">Català</option>
+    <option value="pt">Português</option><option value="en">English</option>
+  </select>
+  <h1 data-t="titulo"></h1>
+  <label><input type="checkbox" id="verCambios"> <span data-t="ver"></span></label> <span data-t="coloresCambios"></span>
+  <div class="leyenda" id="leyenda"></div>
+  <div id="error"></div>
+</header>
+<main>
+  <div id="zona">
+    <div id="mapa"></div>
+    <div class="anio" style="left:50px">2018</div>
+    <div class="anio" style="right:10px">2025</div>
+    <div id="linea"></div>
+    <input type="range" id="deslizador" min="0" max="100" value="50" aria-label="Comparar 2018 y 2025">
+  </div>
+  <aside>
+    <h2 data-t="gAreas"></h2>
+    <div class="grafico"><canvas id="gAreas"></canvas></div>
+    <h2 data-t="gDif"></h2>
+    <div class="grafico"><canvas id="gDif"></canvas></div>
+  </aside>
+</main>
+<footer>
+  <h2 data-t="ficha"></h2>
+  <dl>
+    <dt data-t="kTitulo"></dt><dd data-t="vTitulo"></dd>
+    <dt data-t="kDesc"></dt><dd data-t="vDesc"></dd>
+    <dt data-t="kProd"></dt><dd>Direção-Geral do Território (DGT). <a href="https://snig.dgterritorio.gov.pt/rndg/srv/por/catalog.search#/metadata/2034ca91-1752-44e6-b1b0-74146640fcfc" data-t="catalogo"></a></dd>
+    <dt data-t="kTerr"></dt><dd data-t="vTerr"></dd>
+    <dt data-t="kDesc2"></dt><dd>GeoJSON (EPSG:4326): <a href="datos/cos_2018.geojson" download>2018</a>, <a href="datos/cos_2025.geojson" download>2025</a></dd>
+    <dt data-t="kLic"></dt><dd>Fonte: Direção-Geral do Território (DGT), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. <span data-t="vMod"></span></dd>
+    <dt data-t="kLim"></dt><dd data-t="vLim"></dd>
+  </dl>
+</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const CAMPO_CLASE = 'categoria';    // nombre de la clase de nivel 1
+const CAMPO_AREA  = 'area_ha';  // metros cuadrados
+// ========================================================
+const COLORES = ['#d7301f','#fdd049','#a6611a','#1a9850','#a6d96a','#bdbdbd','#8c6bb1','#3690c0','#08519c','#f768a1','#666666'];
+const color = {};
+
+const mapa = L.map('mapa').setView([38.8, -9.38], 11);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap | Fonte: Direção-Geral do Território (DGT), CC BY 4.0'
+}).addTo(mapa);
+for (const [nombre, z] of [['izq', 410], ['der', 411], ['cambios', 420]]) mapa.createPane(nombre).style.zIndex = z;
+
+const deslizador = document.getElementById('deslizador');
+function recortar() {
+  const tam = mapa.getSize(), f = deslizador.value / 100;
+  const no = mapa.containerPointToLayerPoint([0, 0]);
+  const se = mapa.containerPointToLayerPoint(tam);
+  const x = no.x + tam.x * f;
+  mapa.getPane('izq').style.clip = `rect(${no.y}px, ${x}px, ${se.y}px, ${no.x}px)`;
+  mapa.getPane('der').style.clip = `rect(${no.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
+  document.getElementById('linea').style.left = (f * 100) + '%';
+}
+deslizador.addEventListener('input', recortar);
+mapa.on('move zoomend resize', recortar);
+
+// Texto en diferentes idiomas disponibles
+const TEXTOS = {
+ "es": {
+  "titulo": "¿Cómo han cambiado los usos y cubiertas del suelo en Sintra entre 2018 y 2025?",
+  "ver": "Mostrar cambios del suelo artificializado",
+  "coloresCambios": "(negro: nuevo, cian: perdido, gris: permanece)",
+  "gAreas": "Hectáreas por clase",
+  "gDif": "Diferencia 2025 − 2018 (ha)",
+  "ficha": "Ficha del recurso",
+  "kTitulo": "Título",
+  "vTitulo": "Carta de Uso e Ocupação do Solo (COS), Série 2 (2018v4 - 2025v1), recorte de Sintra",
+  "kDesc": "Descripción",
+  "vDesc": "Usos y cubiertas del suelo en 2018 y 2025. Permite comparar su evolución en el municipio.",
+  "kProd": "Productor",
+  "catalogo": "Ficha del catálogo SNIG",
+  "kTerr": "Territorio y periodo",
+  "vTerr": "Municipio de Sintra (Portugal), 2018 y 2025",
+  "kDesc2": "Formato y descarga",
+  "kLic": "Licencia",
+  "vMod": "Modificaciones: recorte municipal, disolución por clase de nivel 1 y reproyección.",
+  "kLim": "Limitaciones",
+  "vLim": "Unidad mínima cartográfica de 0,5 ha; nivel 1 de la nomenclatura, sin detalle de subclases.",
+  "artif": "Suelo artificializado",
+  "estados": {
+   "permanece": "permanece",
+   "nuevo": "nuevo",
+   "perdido": "perdido"
+  }
+ },
+ "ca": {
+  "titulo": "Com han canviat els usos i cobertes del sòl a Sintra entre el 2018 i el 2025?",
+  "ver": "Mostra els canvis del sòl artificialitzat",
+  "coloresCambios": "(negre: nou, cian: perdut, gris: es manté)",
+  "gAreas": "Hectàrees per classe",
+  "gDif": "Diferència 2025 − 2018 (ha)",
+  "ficha": "Fitxa del recurs",
+  "kTitulo": "Títol",
+  "vTitulo": "Carta de Uso e Ocupação do Solo (COS), Série 2 (2018v4 - 2025v1), retall de Sintra",
+  "kDesc": "Descripció",
+  "vDesc": "Usos i cobertes del sòl el 2018 i el 2025. Permet comparar-ne l'evolució al municipi.",
+  "kProd": "Productor",
+  "catalogo": "Fitxa del catàleg SNIG",
+  "kTerr": "Territori i període",
+  "vTerr": "Municipi de Sintra (Portugal), 2018 i 2025",
+  "kDesc2": "Format i descàrrega",
+  "kLic": "Llicència",
+  "vMod": "Modificacions: retall municipal, dissolució per classe de nivell 1 i reprojecció.",
+  "kLim": "Limitacions",
+  "vLim": "Unitat mínima cartogràfica de 0,5 ha; nivell 1 de la nomenclatura, sense detall de subclasses.",
+  "artif": "Sòl artificialitzat",
+  "estados": {
+   "permanece": "es manté",
+   "nuevo": "nou",
+   "perdido": "perdut"
+  }
+ },
+ "pt": {
+  "titulo": "Como mudaram os usos e ocupações do solo em Sintra entre 2018 e 2025?",
+  "ver": "Mostrar alterações do solo artificializado",
+  "coloresCambios": "(preto: novo, ciano: perdido, cinzento: mantém-se)",
+  "gAreas": "Hectares por classe",
+  "gDif": "Diferença 2025 − 2018 (ha)",
+  "ficha": "Ficha do recurso",
+  "kTitulo": "Título",
+  "vTitulo": "Carta de Uso e Ocupação do Solo (COS), Série 2 (2018v4 - 2025v1), recorte de Sintra",
+  "kDesc": "Descrição",
+  "vDesc": "Uso e ocupação do solo em 2018 e 2025. Permite comparar a sua evolução no município.",
+  "kProd": "Produtor",
+  "catalogo": "Ficha do catálogo SNIG",
+  "kTerr": "Território e período",
+  "vTerr": "Município de Sintra (Portugal), 2018 e 2025",
+  "kDesc2": "Formato e descarga",
+  "kLic": "Licença",
+  "vMod": "Alterações: recorte municipal, dissolução por classe de nível 1 e reprojeção.",
+  "kLim": "Limitações",
+  "vLim": "Unidade mínima cartográfica de 0,5 ha; nível 1 da nomenclatura, sem detalhe de subclasses.",
+  "artif": "Solo artificializado",
+  "estados": {
+   "permanece": "mantém-se",
+   "nuevo": "novo",
+   "perdido": "perdido"
+  }
+ },
+ "en": {
+  "titulo": "What are the land use and land cover changes in Sintra between 2018 and 2025?",
+  "ver": "Show changes in artificial land",
+  "coloresCambios": "(black: new, cyan: lost, grey: unchanged)",
+  "gAreas": "Hectares by class",
+  "gDif": "Difference 2025 − 2018 (ha)",
+  "ficha": "Dataset summary",
+  "kTitulo": "Title",
+  "vTitulo": "Carta de Uso e Ocupação do Solo (COS), Series 2 (2018v4 - 2025v1), Sintra extract",
+  "kDesc": "Description",
+  "vDesc": "Land use and land cover in 2018 and 2025. Allows comparing change within the municipality.",
+  "kProd": "Producer",
+  "catalogo": "SNIG catalogue record",
+  "kTerr": "Area and period",
+  "vTerr": "Municipality of Sintra (Portugal), 2018 and 2025",
+  "kDesc2": "Format and download",
+  "kLic": "Licence",
+  "vMod": "Changes made: clipped to the municipality, dissolved by level 1 class and reprojected.",
+  "kLim": "Limitations",
+  "vLim": "Minimum mapping unit of 0.5 ha; level 1 of the classification, no subclass detail.",
+  "artif": "Artificial land",
+  "estados": {
+   "permanece": "unchanged",
+   "nuevo": "new",
+   "perdido": "lost"
+  }
+ }
+};
+
+// palabra que aparece en el nombre portugués, color y traducciones (es, ca, en)
+const CATEGORIAS = [
+  ['artificializados',     '#e31a1c', 'Territorios artificializados', 'Territoris artificialitzats', 'Artificial surfaces'],
+  ['agroflorestais', '#d8b365', 'Superficies agroforestales', 'Superfícies agroforestals', 'Agroforestry areas'],
+  ['agricultura',       '#ffe066', 'Agricultura', 'Agricultura', 'Agriculture'],
+  ['pastagens',      '#c2e699', 'Pastos', 'Pastures', 'Pastures'],
+  ['florestas',     '#1b7837', 'Bosques', 'Boscos', 'Forests'],
+  ['matos',        '#8c9a3b', 'Matorrales', 'Matollars', 'Shrubland'],
+  ['descobertos',   '#bdbdbd', 'Espacios descubiertos o con poca vegetación', 'Espais oberts o amb poca vegetació', 'Open or sparsely vegetated areas'],
+  ['agua',        '#2b8cbe', 'Masas de agua superficial', "Masses d'aigua superficial", 'Surface water bodies']
+];
+
+const categoria = c => {
+  const n = String(c).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return CATEGORIAS.find(f => n.includes(f[0]));
+};
+let idioma = new URLSearchParams(location.search).get('lang');
+try { idioma = idioma || localStorage.getItem('idioma'); } catch {}
+if (!TEXTOS[idioma]) idioma = navigator.language.slice(0, 2);
+if (!TEXTOS[idioma]) idioma = 'es';
+const nombre = c => {
+  const f = categoria(c);
+  return !f || idioma === 'pt' ? c : f[{ es: 2, ca: 3, en: 4 }[idioma]];
+};
+const num = v => Number(v).toLocaleString(idioma, { maximumFractionDigits: 1 });
+let redibujar = () => {};
+function traducir() {
+  document.documentElement.lang = idioma;
+  document.getElementById('idioma').value = idioma;
+  document.title = TEXTOS[idioma].titulo;
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = TEXTOS[idioma][e.dataset.t]);
+  mapa.closePopup();
+  redibujar();
+}
+document.getElementById('idioma').addEventListener('change', e => {
+  idioma = e.target.value;
+  try { localStorage.setItem('idioma', idioma); } catch {}
+  traducir();
+});
+
+async function leer(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('No se encuentra ' + url);
+  return r.json();
+}
+function sumar(datos) {
+  const total = {};
+  for (const e of datos.features) {
+    const c = e.properties[CAMPO_CLASE], a = Number(e.properties[CAMPO_AREA]);
+    if (c === undefined || !Number.isFinite(a))
+      throw new Error('Revisa los campos. Disponibles: ' + Object.keys(e.properties).join(', '));
+    total[c] = (total[c] || 0) + a;
+  }
+  return total;
+}
+function capa(datos, pane, estilo, texto) {
+  return L.geoJSON(datos, {
+    pane, renderer: L.svg({ pane }), style: estilo,
+    onEachFeature: (e, l) => l.bindPopup(texto(e.properties))
+  });
+}
+
+async function iniciar() {
+  const [a, b] = await Promise.all([leer('datos/cos_2018.geojson'), leer('datos/cos_2025.geojson')]);
+  const t18 = sumar(a), t25 = sumar(b);
+  const clases = [...new Set([...Object.keys(t18), ...Object.keys(t25)])].sort();
+  clases.forEach((c, i) => color[c] = categoria(c)?.[1] || COLORES[i % COLORES.length]);
+ 
+  const estilo = e => ({ color: '#555', weight: .3, fillColor: color[e.properties[CAMPO_CLASE]], fillOpacity: .75 });
+  const capas = [['izq', a, 2018], ['der', b, 2025]].map(([pane, datos, anio]) =>
+    capa(datos, pane, estilo, p => `<b>${anio}</b><br>${nombre(p[CAMPO_CLASE])}<br>${num(p[CAMPO_AREA])} ha`).addTo(mapa));
+  mapa.fitBounds(capas[0].getBounds());
+  recortar();
+ 
+  const h18 = clases.map(c => t18[c] || 0), h25 = clases.map(c => t25[c] || 0);
+  const dif = clases.map((c, i) => h25[i] - h18[i]);
+  const opciones = { indexAxis: 'y', maintainAspectRatio: false };
+  const gAreas = new Chart(document.getElementById('gAreas'), { type: 'bar', options: opciones, data: { labels: clases, datasets: [
+    { label: '2018', data: h18, backgroundColor: '#9ecae1' },
+    { label: '2025', data: h25, backgroundColor: '#08519c' }] } });
+  const gDif = new Chart(document.getElementById('gDif'), { type: 'bar',
+    options: { ...opciones, plugins: { legend: { display: false } } },
+    data: { labels: clases, datasets: [{ label: 'ha', data: dif, backgroundColor: clases.map(c => color[c]) }] } });
+ 
+  redibujar = () => {
+    document.getElementById('leyenda').innerHTML =
+      clases.map(c => `<span><i style="background:${color[c]}"></i>${nombre(c)}</span>`).join('');
+    for (const g of [gAreas, gDif]) {
+      g.data.labels = clases.map(nombre);
+      g.options.locale = idioma;
+      g.update();
+    }
+  };
+  redibujar();
+ 
+  // Capa opcional de cambios (campo "estado": permanece / nuevo / perdido)
+  const casilla = document.getElementById('verCambios');
+  try {
+    const colores = { permanece: '#777', nuevo: '#000000', perdido: '#00e5ff' };
+    const cambios = capa(await leer('datos/sintra_cambios.geojson'), 'cambios',
+      e => ({ weight: 0, fillOpacity: .9, fillColor: colores[e.properties.estado] || '#000' }),
+      p => `${TEXTOS[idioma].artif}: ${TEXTOS[idioma].estados[p.estado] || p.estado}`);
+    casilla.addEventListener('change', () => casilla.checked ? cambios.addTo(mapa) : cambios.remove());
+  } catch {
+    casilla.parentElement.hidden = true;
+    document.querySelector('[data-t="coloresCambios"]').hidden = true;
+  }
+}
+
+traducir();
+iniciar().catch(e => document.getElementById('error').textContent = e.message);
+
+</script>
+</body>
+</html>
